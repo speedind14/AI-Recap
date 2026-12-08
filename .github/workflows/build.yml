@@ -25,12 +25,18 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Prepare Web Files
+        run: |
+          mkdir -p www
+          cp -r *.html *.js *.css *.json *.png *.mp4 www/
+          cp -r fonts www/fonts
+
       - name: Setup Capacitor
         run: |
           npm init -y
           npm install @capacitor/core @capacitor/android
           npm install -D @capacitor/cli
-          echo '{"appId":"com.myvideo.editor","appName":"My Video Editor","webDir":"."}' > capacitor.config.json
+          echo '{"appId":"com.myvideo.editor","appName":"My Video Editor","webDir":"www"}' > capacitor.config.json
           npx cap add android
           npx cap sync android
 
