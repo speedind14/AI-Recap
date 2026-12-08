@@ -3,6 +3,139 @@
 <head>
     <meta charset="UTF-8">
     <script>window.addEventListener('error',function(e){var t=e.target,m=(t&&(t.src||t.href))?('LOAD FAIL: '+(t.src||t.href)):((e.message||'error')+' @ '+String(e.filename||'').split('/').pop()+':'+e.lineno+':'+e.colno);var b=document.getElementById('errBanner');if(!b){b=document.createElement('div');b.id='errBanner';b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:9999;background:#b00020;color:#fff;font:12px/1.4 monospace;padding:8px;white-space:pre-wrap;word-break:break-all';(document.body||document.documentElement).appendChild(b)}b.textContent+=m+'\n'},true)</script>
+    <script>
+/* ===== NATIVE-SAVE (APK only) =====
+   Chrome / PWA: this block does nothing - normal downloads stay exactly as they were.
+   Capacitor APK: the WebView ignores <a download href="blob:..."> clicks, so every download in the app
+   (recap.mp4, SRT, WAV ...) silently did nothing. Here every such click is caught, the blob is written to
+   the phone in 2 MB pieces (so a 75 MB video never fills memory) and saved to  Documents/AI-Recap/.
+   If the phone refuses that folder, the file is written to the app cache and the Android share sheet opens
+   (choose Files / Drive / "Save to device"). Needs the Capacitor Filesystem + Share plugins in the APK. */
+(function () {
+  'use strict';
+  var cap = window.Capacitor;
+  var native = !!(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform());
+  if (!native) return;
+
+  var CHUNK = 2 * 1024 * 1024;
+  var FOLDER = 'AI-Recap';
+  var busy = false, lastKey = '', lastAt = 0;
+
+  // ---- small on-screen message (the page's own log is not always visible) ----
+  var box = null, hideT = 0;
+  function toast(text, ms) {
+    try {
+      if (!box) {
+        box = document.createElement('div');
+        box.setAttribute('role', 'status');
+        box.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);z-index:2147483000;' +
+          'background:#1d1614;color:#fff;font:600 14px/1.45 system-ui,sans-serif;padding:12px 14px;border-radius:14px;' +
+          'box-shadow:0 8px 28px rgba(0,0,0,.35);pointer-events:none;white-space:pre-wrap;word-break:break-word;text-align:center';
+        (document.body || document.documentElement).appendChild(box);
+      }
+      box.textContent = text; box.style.display = 'block';
+      clearTimeout(hideT);
+      if (ms) hideT = setTimeout(function () { box.style.display = 'none'; }, ms);
+    } catch (e) { /* UI message is optional */ }
+  }
+
+  function plugins() { return (cap && cap.Plugins) || {}; }
+  function cleanName(n) {
+    n = String(n || 'file').replace(/[\\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
+    return n || 'file';
+  }
+  function b64(blob) {
+    return new Promise(function (res, rej) {
+      var fr = new FileReader();
+      fr.onload = function () { var s = String(fr.result); res(s.slice(s.indexOf(',') + 1)); };
+      fr.onerror = function () { rej(fr.error || new Error('FileReader error')); };
+      fr.readAsDataURL(blob);
+    });
+  }
+  function mb(n) { return (n / 1048576).toFixed(1) + ' MB'; }
+
+  // writes blob to <directory>/<path> in pieces; returns the file uri
+  async function writeTo(FS, directory, path, blob, name) {
+    var n = Math.max(1, Math.ceil(blob.size / CHUNK));
+    for (var i = 0; i < n; i++) {
+      var data = await b64(blob.slice(i * CHUNK, Math.min(blob.size, (i + 1) * CHUNK)));
+      if (i === 0) await FS.writeFile({ path: path, data: data, directory: directory, recursive: true });
+      else await FS.appendFile({ path: path, data: data, directory: directory });
+      toast('⬇ ' + name + '  ' + Math.round(((i + 1) / n) * 100) + '%  (' + mb(blob.size) + ')');
+    }
+    var st = await FS.stat({ path: path, directory: directory });
+    if (st && typeof st.size === 'number' && st.size !== blob.size) throw new Error('size mismatch ' + st.size + ' / ' + blob.size);
+    var u = await FS.getUri({ path: path, directory: directory });
+    return u && u.uri;
+  }
+
+  async function saveBlob(blob, rawName) {
+    var P = plugins(), FS = P.Filesystem, SH = P.Share, name = cleanName(rawName);
+    if (!FS) throw new Error('Filesystem plugin APK ထဲမှာ မပါသေးပါ — APK ကို ပြန်ထုတ်ပါ (build.yml မှာ @capacitor/filesystem ထည့်ရန်)');
+    if (!blob || !blob.size) throw new Error('ဖိုင် အလွတ် ဖြစ်နေပါတယ်');
+
+    try { // Android 10 and older ask for storage permission; newer phones simply answer "granted"
+      if (FS.checkPermissions) {
+        var pm = await FS.checkPermissions();
+        if (pm && pm.publicStorage && pm.publicStorage !== 'granted' && FS.requestPermissions) await FS.requestPermissions();
+      }
+    } catch (e) { /* ignore - the write below decides */ }
+
+    // 1) public Documents/AI-Recap/<name>
+    try {
+      await writeTo(FS, 'DOCUMENTS', FOLDER + '/' + name, blob, name);
+      toast('✓ သိမ်းပြီးပါပြီ\nDocuments/' + FOLDER + '/' + name + '  (' + mb(blob.size) + ')', 9000);
+      return;
+    } catch (e1) {
+      try { console.warn('Documents save failed:', e1); } catch (_) { /* no console */ }
+    }
+
+    // 2) fallback: app cache + Android share sheet
+    if (!SH) throw new Error('ဖုန်းက Documents ထဲ ရေးခွင့် မပေးပါ၊ Share plugin လည်း မပါပါ');
+    var uri = await writeTo(FS, 'CACHE', 'share/' + name, blob, name);
+    toast('Share menu ပေါ်လာပါမယ် — Files / Drive / Save to device ကို ရွေးပြီး သိမ်းပါ', 9000);
+    await SH.share({ title: name, dialogTitle: name, url: uri });
+  }
+
+  function handle(url, rawName) {
+    var key = url + '|' + rawName, now = Date.now();
+    if (key === lastKey && now - lastAt < 1500) return;   // double tap
+    lastKey = key; lastAt = now;
+    if (busy) { toast('⏳ တစ်ခု သိမ်းနေဆဲပါ၊ ခဏစောင့်ပါ', 3000); return; }
+    busy = true;
+    toast('⬇ ' + cleanName(rawName) + ' ... ပြင်ဆင်နေပါတယ်');
+    // fetch starts right now (before the page revokes the blob url)
+    var p;
+    try { p = fetch(url).then(function (r) { return r.blob(); }); } catch (e) { p = Promise.reject(e); }
+    p.then(function (blob) { return saveBlob(blob, rawName); })
+      .catch(function (err) {
+        var m = (err && err.message) || String(err);
+        toast('✗ Download မရပါ: ' + m, 12000);
+        try { console.error('native-save:', err); } catch (_) { /* no console */ }
+      })
+      .then(function () { busy = false; });
+  }
+
+  function isFileLink(a) {
+    return !!(a && a.tagName === 'A' && a.hasAttribute('download') && /^(blob|data):/i.test(a.href || ''));
+  }
+
+  // real taps on a visible download link
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
+    if (!isFileLink(a)) return;
+    e.preventDefault(); e.stopPropagation();
+    handle(a.href, a.getAttribute('download') || 'file');
+  }, true);
+
+  // links the page creates in code and clicks with a.click()
+  var origClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    if (isFileLink(this)) { handle(this.href, this.getAttribute('download') || 'file'); return; }
+    return origClick.apply(this, arguments);
+  };
+})();
+    </script>
 
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>NEO-YANGON 2026 | Transcribe + SRT Translator + Holographic Neural TTS Engine</title>
