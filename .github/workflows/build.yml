@@ -34,8 +34,8 @@ jobs:
       - name: Setup Capacitor
         run: |
           npm init -y
-          npm install @capacitor/core @capacitor/android @capacitor/filesystem @capacitor/share
-          npm install -D @capacitor/cli
+          npm install @capacitor/core@8 @capacitor/android@8 @capacitor/filesystem@8.1.2 @capacitor/share@8
+          npm install -D @capacitor/cli@8
           echo '{"appId":"com.myvideo.editor","appName":"My Video Editor","webDir":"www"}' > capacitor.config.json
           npx cap add android
           npx cap sync android
