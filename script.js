@@ -1038,17 +1038,30 @@ function formatTime(secs) {
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
-function downloadWavAudio() {
-    if (!currentAudioBlob) return;
-    const url = URL.createObjectURL(currentAudioBlob);
+// Shared download helper: keep Blob URLs alive long enough for Android Chrome/WebView
+// to start the download. Revoking immediately after a.click() can cancel the save.
+function downloadBlobFile(blob, filename) {
+    if (!(blob instanceof Blob) || !blob.size) {
+        setStatus("DOWNLOAD FAILED: FILE IS EMPTY", "text-red-400");
+        return false;
+    }
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Cyberpunk_TTS_2026_${Date.now()}.wav`;
+    a.download = filename;
+    a.rel = 'noopener';
+    a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    setStatus("WAV AUDIO FILE EXPORTED", "text-emerald-400");
+    // Do not revoke immediately: mobile browsers may start the download asynchronously.
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
+    return true;
+}
+
+function downloadWavAudio() {
+    if (!currentAudioBlob) return;
+    const ok = downloadBlobFile(currentAudioBlob, `Cyberpunk_TTS_2026_${Date.now()}.wav`);
+    if (ok) setStatus("WAV AUDIO FILE EXPORTED", "text-emerald-400");
 }
 
 function setupCanvasVisualizer() {
@@ -2687,14 +2700,7 @@ downloadSrtBtn.addEventListener('click', () => {
     const typed = sanitizeSrtFileName(srtOutputFilenameInput.value);
     const filename = `${typed || `translated_${Date.now()}`}.srt`;
     const blob = new Blob([srtOutput.value], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadBlobFile(blob, filename);
 });
 
 // =============================================================
@@ -2781,14 +2787,7 @@ downloadMmSubBtn.addEventListener('click', () => {
     const typed = sanitizeSrtFileName(srtOutputFilenameInput.value);
     const filename = `${typed || `translated_${Date.now()}`}.mmsub.srt`;
     const blob = new Blob([mmSubSrt], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadBlobFile(blob, filename);
     const original = downloadMmSubBtn.innerHTML;
     downloadMmSubBtn.innerHTML = '<i class="fa-solid fa-check mr-1"></i> Downloaded';
     setTimeout(() => { downloadMmSubBtn.innerHTML = original; }, 1800);
@@ -4542,14 +4541,7 @@ downloadTranscribeBtn.addEventListener('click', () => {
     const filename = ext === 'srt' ? `${baseName}.srt` : ext === 'txt' ? `${baseName}_transcript.txt` : `${baseName}_result.json`;
 
     const blob = new Blob([transcribeOutput.value], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadBlobFile(blob, filename);
 });
 
 // =============================================================
@@ -6589,14 +6581,7 @@ downloadRecapBtn.addEventListener('click', () => {
     const filename = `${baseName}${suffix}.txt`;
 
     const blob = new Blob([recapOutput.value], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadBlobFile(blob, filename);
 });
 
 // =============================================================
