@@ -36,7 +36,7 @@ jobs:
           npm init -y
           npm install @capacitor/core@8 @capacitor/android@8 @capacitor/filesystem@8.1.2 @capacitor/share@8
           npm install -D @capacitor/cli@8
-          echo '{"appId":"com.myvideo.editor","appName":"My Video Editor","webDir":"www"}' > capacitor.config.json
+          echo '{"appId":"com.myvideo.editor","appName":"AI Recap","webDir":"www"}' > capacitor.config.json
           npx cap add android
           npx cap sync android
 
@@ -49,5 +49,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: MyVideoEditor-APK
+          name: AI Recap-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
