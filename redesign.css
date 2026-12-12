@@ -287,14 +287,14 @@ html[data-theme] main button.vo-fs{flex:none;min-height:38px;padding:0 12px;back
 .rs-ibar .rs-tab.on i{background:var(--grad);color:#fff;box-shadow:0 6px 16px rgba(229,50,45,.3)}
 
 /* Recap Studio: progress card (label + bar + number), sticks above the bottom bar while a job runs */
-.rs-pg{position:sticky;bottom:calc(92px + env(safe-area-inset-bottom));z-index:6;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 12px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:6px}
+.rs-pg{position:sticky;bottom:calc(6px + env(safe-area-inset-bottom));z-index:6;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:7px 12px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:4px}
 .rs-pgh{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 .rs-pgh b{font-size:13.5px;min-width:0;flex:1}
 #rsPgX{display:none;align-self:center;margin:-8px -8px -8px 0;padding:8px 10px;font-size:14px;line-height:1;color:var(--mute);cursor:pointer}
 .rs-pg.full,.rs-pg.err{cursor:pointer}.rs-pg.full #rsPgX,.rs-pg.err #rsPgX{display:block}
 .rs-pg{transition:opacity .3s,transform .3s}.rs-pg.bye{opacity:0;transform:translateY(10px);pointer-events:none}
-#rsPgN{font-size:18px;font-weight:800;color:var(--b1);font-variant-numeric:tabular-nums;flex:none}
-.rs-pg small{font-size:12px;color:var(--mute);min-height:1.2em}
+#rsPgN{font-size:16px;font-weight:800;color:var(--b1);font-variant-numeric:tabular-nums;flex:none}
+.rs-pg small{font-size:11.5px;line-height:1.25;color:var(--mute);min-height:1.25em}.rs-pg .rs-bar{height:6px}
 .rs-pg.busy .rs-bar i{width:38%!important;animation:rsInd 1.3s ease-in-out infinite}
 .rs-pg.err .rs-bar i{background:#d64545}.rs-pg.err #rsPgN{color:#d64545}
 @keyframes rsInd{0%{transform:translateX(-100%)}100%{transform:translateX(270%)}}
@@ -451,6 +451,8 @@ html[data-theme] main button.rs-ic{min-height:46px;width:46px;font-size:16px}
 .rs-role span.on[data-r="f"]{background:#e8478f;color:#fff;border-color:transparent}
 #rsRoleBar,#rsRoles{display:flex;flex-direction:column;gap:10px}
 #rsRoleBar textarea{min-height:64px}
+/* Step 3: the Chunk Size in the ယောက်ျား / မိန်းမ card is as wide as the Chunk Size at the top (half a row) */
+#rsRoleBar>label{width:calc(50% - 5px)}
 
 /* ===== Floating menu (Better-Ai style FAB): API KEYS / HISTORY / STORAGE / THEME ===== */
 .nm-fab{position:fixed;right:16px;bottom:calc(110px + env(safe-area-inset-bottom));z-index:45;width:56px;height:56px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--grad);color:#fff;font-size:21px;cursor:pointer;box-shadow:0 8px 22px rgba(229,50,45,.4);-webkit-tap-highlight-color:transparent;transition:transform .12s}
@@ -511,3 +513,225 @@ section[data-p="5"] .rs-note:not([id]){display:none}
     overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch
   }
 }
+
+/* ===== Neon Cyberpunk + Dark Glassmorphism look (v3) — ADDED, nothing above was changed =====
+   Palette (given by the owner):  background #08091C · Electric Purple #8B00FF (glow) · Hot Pink #FF00C8 (highlight)
+   Electric Blue #008CFF (primary button) · Neon Green #00E5A8 (accent) · Neon Orange #FF7A00 (secondary button)
+   Text white, Myanmar text soft white, button corners 20px, neon-glow borders. Same look in light AND dark theme.
+   Pure CSS: ids / class names used by recap-studio.js are untouched, so every click handler keeps working.
+   To undo: delete this block. */
+:root{--nx-bg:#08091C;--nx-bg2:#0C0E2E;--nx-purple:#8B00FF;--nx-pink:#FF00C8;--nx-blue:#008CFF;--nx-green:#00E5A8;--nx-orange:#FF7A00;--nx-soft:#ECEAFF;--nx-mute:#B4B9EA}
+
+/* ---- (1) progress cards: Video Import / Transcription / Translation / Voice Over / Render ---- */
+html[data-theme] .rs .rs-steps2{gap:16px}
+html[data-theme] .rs .rs-steps2 .rs-step{--c1:var(--nx-blue);--c2:var(--nx-purple);--ng:rgba(90,60,255,.50);--nt:rgba(90,60,255,.14);
+  padding:16px 18px;border-radius:24px;column-gap:16px;border:2.5px solid transparent;color:#fff;
+  background:linear-gradient(var(--nt),var(--nt)) padding-box,linear-gradient(135deg,var(--nx-bg2),var(--nx-bg)) padding-box,linear-gradient(135deg,var(--c1),var(--c2)) border-box;
+  box-shadow:0 0 22px var(--ng),0 0 46px var(--ng),inset 0 0 26px var(--nt)}
+html[data-theme] .rs .rs-steps2 .rs-step[data-s="2"]{--c1:var(--nx-blue);--c2:var(--nx-pink);--ng:rgba(170,40,240,.50);--nt:rgba(170,40,240,.14)}
+html[data-theme] .rs .rs-steps2 .rs-step[data-s="3"]{--c1:var(--nx-green);--c2:var(--nx-blue);--ng:rgba(0,200,210,.45);--nt:rgba(0,200,210,.13)}
+html[data-theme] .rs .rs-steps2 .rs-step[data-s="4"]{--c1:var(--nx-purple);--c2:var(--nx-pink);--ng:rgba(210,0,240,.50);--nt:rgba(210,0,240,.14)}
+html[data-theme] .rs .rs-steps2 .rs-step[data-s="5"]{--c1:#FFC400;--c2:var(--nx-orange);--ng:rgba(255,140,0,.50);--nt:rgba(255,150,0,.13)}
+html[data-theme] .rs .rs-steps2 .rs-step.ok{box-shadow:0 0 26px var(--ng),0 0 54px var(--ng),inset 0 0 30px var(--nt)}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-ck{width:62px;height:62px;font-size:24px;border:2px solid rgba(255,255,255,.22);background:rgba(255,255,255,.1);color:#fff}
+html[data-theme] .rs .rs-steps2 .rs-step.ok .rs-ck{background:radial-gradient(circle at 35% 25%,#FFC13A 0%,var(--nx-orange) 55%,#FF2D55 100%);box-shadow:0 0 22px rgba(255,122,0,.75),inset 0 2px 5px rgba(255,255,255,.45)}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-st{border-right:1px solid rgba(255,255,255,.2)}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-st b{font-size:21px;font-weight:800;line-height:1.25;color:#fff}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-st small{font-size:15px;margin-top:2px;color:var(--nx-soft);opacity:.9}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-tp{background:rgba(0,140,255,.12);border:1.5px solid rgba(0,140,255,.55);color:#fff;border-radius:999px;box-shadow:0 0 10px rgba(0,140,255,.3)}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-tp i{color:var(--nx-blue)}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-badge{padding:7px 16px;font-size:14.5px;border-radius:999px;background:rgba(255,255,255,.08);color:var(--nx-mute);border:1.5px solid rgba(255,255,255,.18)}
+html[data-theme] .rs .rs-steps2 .rs-step.ok .rs-badge{background:rgba(0,229,168,.12);color:var(--nx-green);border:1.5px solid rgba(0,229,168,.75);box-shadow:0 0 14px rgba(0,229,168,.38)}
+@media(max-width:420px){
+  html[data-theme] .rs .rs-steps2 .rs-step{padding:14px;column-gap:12px;border-radius:22px}
+  html[data-theme] .rs .rs-steps2 .rs-step .rs-ck{width:52px;height:52px;font-size:20px}
+  html[data-theme] .rs .rs-steps2 .rs-step .rs-st b{font-size:18px}
+  html[data-theme] .rs .rs-steps2 .rs-step .rs-st small{font-size:13px}
+  html[data-theme] .rs .rs-steps2 .rs-step .rs-badge{padding:6px 12px;font-size:13px}
+}
+
+/* ---- (2) Step 3 manual import: one Deep-Navy neon glass panel ---- */
+html[data-theme] main #rsTlManual:not([hidden]){padding:16px 10px;border-radius:24px;border:2px solid transparent;color:#fff;
+  background:linear-gradient(180deg,var(--nx-bg2),var(--nx-bg)) padding-box,linear-gradient(160deg,var(--nx-blue),var(--nx-purple) 50%,var(--nx-pink)) border-box;
+  box-shadow:0 0 26px rgba(139,0,255,.45),inset 0 0 30px rgba(139,0,255,.12)}
+#rsTlManual .rs-h4{color:#fff}
+#rsTlManual .rs-note{color:var(--nx-soft);opacity:.85}
+#rsPartBox{font-size:17px;font-weight:700;color:#fff;gap:8px}
+#rsTlManual .rs-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+html[data-theme] main #rsTlManual .rs-links>button.rs-btn{
+  --g1:var(--nx-blue);--g2:var(--nx-purple);--glow:rgba(70,70,255,.55);
+  display:grid;grid-template-columns:28px minmax(0,1fr);grid-template-rows:auto auto;align-content:center;align-items:center;column-gap:6px;row-gap:1px;
+  width:100%;min-width:0;min-height:62px;padding:7px 9px 7px 10px!important;text-align:left;justify-content:stretch;
+  font-size:clamp(9px,2.55vw,13px)!important;font-weight:800;line-height:1.2;letter-spacing:-.01em;text-transform:capitalize;color:#fff!important;
+  border:1.5px solid rgba(255,255,255,.4)!important;border-radius:20px!important;
+  background:linear-gradient(180deg,rgba(255,255,255,.34) 0%,rgba(255,255,255,.05) 42%,rgba(255,255,255,0) 52%),linear-gradient(100deg,var(--g1),var(--g2))!important;
+  box-shadow:0 0 16px var(--glow),0 4px 14px var(--glow),inset 0 1px 1px rgba(255,255,255,.6),inset 0 -8px 16px rgba(0,0,0,.18)!important;
+  text-shadow:0 1px 2px rgba(0,0,0,.3);overflow:hidden}
+#rsTlManual .rs-links>button.rs-btn::before{grid-column:1;grid-row:1/3;align-self:center;justify-self:center;width:28px;text-align:center;
+  font-family:"Font Awesome 6 Free","Font Awesome 5 Free"!important;font-weight:900;font-style:normal;font-size:22px;line-height:1;color:#fff;text-transform:none;
+  content:"\f005";filter:drop-shadow(0 2px 3px rgba(0,0,0,.3))}
+#rsTlManual .rs-links>button.rs-btn::after{grid-column:2;grid-row:2;font-size:clamp(9px,2.55vw,11.5px);font-weight:600;line-height:1.35;letter-spacing:0;text-transform:none;color:var(--nx-soft);content:"တောင်းဆိုချက်"}
+html[data-theme] main #rsTlManual .rs-links>button.rs-btn:active{transform:scale(.97)}
+html[data-theme] main #rsTlManual .rs-links>button.rs-btn:disabled{opacity:.55}
+html[data-theme] main #rsTlManual .rs-links>button.rs-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+/* per-button colour / icon / Myanmar sub-title (ids come from recap-studio.js) */
+#rsTlManual #rsCpTr{--g1:var(--nx-blue);--g2:var(--nx-purple);--glow:rgba(40,100,255,.55)}
+#rsTlManual #rsCpTr::before{content:"\f1ab"}#rsTlManual #rsCpTr::after{content:"ဘာသာပြန် တောင်းဆိုချက်"}
+#rsTlManual #rsCpRt{--g1:var(--nx-purple);--g2:var(--nx-pink);--glow:rgba(190,0,240,.55)}
+#rsTlManual #rsCpRt::before{content:"\f021"}#rsTlManual #rsCpRt::after{content:"ပြန်လည်ပြောပြ တောင်းဆိုချက်"}
+#rsTlManual #rsCpSh{--g1:var(--nx-pink);--g2:#FF4D6D;--glow:rgba(255,0,160,.55)}
+#rsTlManual #rsCpSh::before{content:"\f15c"}#rsTlManual #rsCpSh::after{content:"အကျဉ်းချုပ် တောင်းဆိုချက်"}
+#rsTlManual #rsCpDl{--g1:var(--nx-green);--g2:var(--nx-orange);--glow:rgba(130,200,60,.5)}
+#rsTlManual #rsCpDl::before{content:"\f4ad"}#rsTlManual #rsCpDl::after{content:"စကားပြော တောင်းဆိုချက်"}
+#rsTlManual #rsCpCa{--g1:var(--nx-pink);--g2:var(--nx-orange);--glow:rgba(255,60,120,.55)}
+#rsTlManual #rsCpCa::before{content:"\f630"}#rsTlManual #rsCpCa::after{content:"ရင်းနှီးစွာပြော တောင်းဆိုချက်"}
+#rsTlManual #rsCpCu{--g1:var(--nx-purple);--g2:#5B3DFF;--glow:rgba(110,40,255,.6)}
+#rsTlManual #rsCpCu::before{content:"\f005"}#rsTlManual #rsCpCu::after{content:"စိတ်ကြိုက် တောင်းဆိုချက်"}
+#rsTlManual #rsCpDe{--g1:#FFB000;--g2:var(--nx-orange);--glow:rgba(255,150,0,.55)}
+#rsTlManual #rsCpDe::before{content:"\e131"}#rsTlManual #rsCpDe::after{content:"အသေးစိတ် တောင်းဆိုချက်"}
+#rsTlManual #rsCpFa{--g1:var(--nx-green);--g2:var(--nx-blue);--glow:rgba(0,200,200,.55)}
+#rsTlManual #rsCpFa::before{content:"\f0e7"}#rsTlManual #rsCpFa::after{content:"မြန်ဆန် တောင်းဆိုချက်"}
+#rsTlManual #rsCpCi{--g1:var(--nx-blue);--g2:var(--nx-purple);--glow:rgba(60,70,255,.55)}
+#rsTlManual #rsCpCi::before{content:"\f008"}#rsTlManual #rsCpCi::after{content:"ရုပ်ရှင်ဆန် တောင်းဆိုချက်"}
+#rsTlManual #rsCpEm{--g1:#FF2D7A;--g2:var(--nx-pink);--glow:rgba(255,20,150,.55)}
+#rsTlManual #rsCpEm::before{content:"\f004"}#rsTlManual #rsCpEm::after{content:"ခံစားချက်ပြင်း တောင်းဆိုချက်"}
+#rsTlManual #rsCpDr{--g1:var(--nx-pink);--g2:var(--nx-orange);--glow:rgba(255,40,120,.55)}
+#rsTlManual #rsCpDr::before{content:"\f630"}#rsTlManual #rsCpDr::after{content:"ဒရာမာဆန် တောင်းဆိုချက်"}
+#rsTlManual #rsCpCo{--g1:var(--nx-orange);--g2:#FFB000;--glow:rgba(255,160,0,.55)}
+#rsTlManual #rsCpCo::before{content:"\f118"}#rsTlManual #rsCpCo::after{content:"ဟာသ တောင်းဆိုချက်"}
+#rsTlManual #rsCpLi{--g1:#FFB000;--g2:#FF5A1F;--glow:rgba(255,120,20,.55)}
+#rsTlManual #rsCpLi::before{content:"\f518"}#rsTlManual #rsCpLi::after{content:"အတိုင်းအတိုင်း တောင်းဆိုချက်"}
+#rsTlManual #rsCpEx{--g1:var(--nx-blue);--g2:var(--nx-purple);--glow:rgba(70,60,255,.55)}
+#rsTlManual #rsCpEx::before{content:"\f304"}#rsTlManual #rsCpEx::after{content:"ရှင်းပြ တောင်းဆိုချက်"}
+html[data-theme] main #rsTlManual .rs-links>button#rsCpHy.rs-btn{--glow:rgba(150,0,255,.55);
+  grid-column:1/-1;grid-template-columns:auto auto;justify-content:center;column-gap:16px;min-height:66px;
+  background:linear-gradient(180deg,rgba(255,255,255,.34) 0%,rgba(255,255,255,.05) 42%,rgba(255,255,255,0) 52%),linear-gradient(100deg,var(--nx-purple) 0%,var(--nx-pink) 50%,var(--nx-blue) 100%)!important}
+#rsTlManual #rsCpHy::before{content:"\e4e2";width:auto}#rsTlManual #rsCpHy::after{content:"ပေါင်းစပ် တောင်းဆိုချက်"}
+
+/* Part picker + Custom prompt box + Paste JSON box + Import button */
+html[data-theme] main #rsTlManual #rsPart,html[data-theme] main #rsTlManual #rsCpTx,html[data-theme] main #rsTlManual #rsPaste{
+  border:2px solid transparent!important;border-radius:20px!important;color:#fff!important;font-size:15px;line-height:1.5}
+html[data-theme] main #rsTlManual #rsPart{
+  height:58px;padding:0 48px 0 20px!important;font-weight:700;font-size:18px;-webkit-appearance:none;appearance:none;
+  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'><path d='M5 9l7 7 7-7'/></svg>") right 16px center/20px no-repeat,
+    linear-gradient(var(--nx-bg),var(--nx-bg)) padding-box,linear-gradient(110deg,var(--nx-purple),var(--nx-blue),var(--nx-purple)) border-box!important;
+  box-shadow:0 0 16px rgba(139,0,255,.5)}
+html[data-theme] main #rsTlManual #rsCpTx{
+  padding:14px 16px!important;
+  background:linear-gradient(var(--nx-bg),var(--nx-bg)) padding-box,linear-gradient(110deg,var(--nx-green),var(--nx-blue),var(--nx-purple)) border-box!important;
+  box-shadow:0 0 16px rgba(0,229,168,.3)}
+html[data-theme] main #rsTlManual #rsPaste{
+  padding:16px 16px 16px 64px!important;
+  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='30' height='30' viewBox='0 0 24 24' fill='none' stroke='%23ECEAFF' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><rect x='5' y='4' width='14' height='17' rx='2.5'/><path d='M9 4V3h6v1'/><path d='M9 10h6M9 14h6'/></svg>") 20px 18px/28px no-repeat,
+    linear-gradient(var(--nx-bg),var(--nx-bg)) padding-box,linear-gradient(110deg,var(--nx-pink),var(--nx-purple),var(--nx-blue)) border-box!important;
+  box-shadow:0 0 16px rgba(255,0,200,.28)}
+html[data-theme] #rsTlManual #rsCpTx::placeholder,html[data-theme] #rsTlManual #rsPaste::placeholder{color:var(--nx-mute)!important;opacity:1}
+html[data-theme] main #rsTlManual #rsPart:focus,html[data-theme] main #rsTlManual #rsCpTx:focus,html[data-theme] main #rsTlManual #rsPaste:focus{outline:2px solid rgba(139,0,255,.75)!important;outline-offset:1px}
+html[data-theme] main #rsTlManual #rsImport{border-radius:20px!important;border:1.5px solid rgba(255,255,255,.35)!important;
+  background:linear-gradient(180deg,rgba(255,255,255,.3),rgba(255,255,255,0) 52%),linear-gradient(100deg,var(--nx-blue),var(--nx-purple))!important;
+  box-shadow:0 0 16px rgba(70,70,255,.55),inset 0 1px 1px rgba(255,255,255,.55)!important}
+
+/* ======================================================================
+   NEO-YANGON UNIFIED NEON THEME — final override
+   Keeps the existing HTML, IDs, JavaScript handlers and app workflows intact.
+   ====================================================================== */
+:root{
+  color-scheme:dark;
+  --nx-bg:#08091C;--nx-bg2:#0C0E2E;--nx-card:#11132D;
+  --nx-purple:#8B00FF;--nx-pink:#FF00C8;--nx-blue:#008CFF;
+  --nx-green:#00E5A8;--nx-orange:#FF7A00;
+  --nx-white:#F4F2FF;--nx-muted:#B8B9D8;
+  --b1:var(--nx-purple);--b2:var(--nx-blue);
+  --grad:linear-gradient(115deg,var(--nx-blue),var(--nx-purple) 55%,var(--nx-pink));
+  --bg:var(--nx-bg);--card:var(--nx-card);--ink:var(--nx-white);
+  --mute:var(--nx-muted);--line:rgba(139,0,255,.42);
+  --tint:#10132D;--tint2:#17143B;--tline:rgba(0,140,255,.5);
+  --shadow:0 0 22px rgba(92,54,255,.16),0 10px 28px rgba(0,0,0,.28);
+  --navbg:#0D1028;
+}
+html[data-theme],html[data-theme=light],html[data-theme=dark]{color-scheme:dark!important}
+html[data-theme] body{
+  background-color:var(--nx-bg)!important;color:var(--nx-white)!important;
+  background-image:radial-gradient(ellipse at 8% 0%,rgba(0,140,255,.18),transparent 34%),
+    radial-gradient(ellipse at 96% 8%,rgba(139,0,255,.2),transparent 38%),
+    radial-gradient(ellipse at 50% 100%,rgba(255,0,200,.09),transparent 42%)!important;
+}
+html[data-theme] .holo-glass,html[data-theme] .rs-card,html[data-theme] .kcard,
+html[data-theme] .hist-card,html[data-theme] .nv-box,html[data-theme] .vo-gen,
+html[data-theme] .vo-player,html[data-theme] .vo-final{
+  color:var(--nx-white)!important;background:linear-gradient(145deg,rgba(20,19,54,.96),rgba(9,12,35,.97))!important;
+  border:1px solid rgba(139,0,255,.48)!important;box-shadow:var(--shadow),inset 0 1px rgba(255,255,255,.045)!important;
+  backdrop-filter:blur(14px)!important;
+}
+html[data-theme] main,html[data-theme] main section{color:var(--nx-white)}
+html[data-theme] main h1,html[data-theme] main h2,html[data-theme] main h3,
+html[data-theme] main label,html[data-theme] .rs-st b,html[data-theme] .rs-ph b{color:var(--nx-white)!important}
+html[data-theme] .text-white,html[data-theme] [class*="text-white"]{color:var(--nx-white)!important}
+html[data-theme] .text-slate-400,html[data-theme] .text-gray-400,
+html[data-theme] .text-zinc-400,html[data-theme] .text-neutral-400{color:var(--nx-muted)!important}
+html[data-theme] input,html[data-theme] textarea,html[data-theme] select,
+html[data-theme] .rs-in,html[data-theme] .rs-seg{
+  color:var(--nx-white)!important;background:#090D27!important;
+  border:1px solid rgba(0,140,255,.48)!important;border-radius:14px!important;
+}
+html[data-theme] input::placeholder,html[data-theme] textarea::placeholder{color:#9298C5!important;opacity:1}
+html[data-theme] input:focus,html[data-theme] textarea:focus,html[data-theme] select:focus{
+  outline:2px solid rgba(139,0,255,.62)!important;outline-offset:1px;border-color:var(--nx-pink)!important;
+}
+/* Unified neon buttons; preserve special voice / stop / card controls. */
+html[data-theme] main button:not(.nv-card):not(.rs-stop):not(.rs-ic){
+  border-radius:16px!important;font-weight:700;transition:transform .16s ease,filter .16s ease,box-shadow .16s ease;
+}
+html[data-theme] main button:not(.nv-card):not(.rs-stop):not(.rs-ic):not(:disabled){
+  background:linear-gradient(110deg,var(--nx-blue),var(--nx-purple) 58%,var(--nx-pink))!important;
+  color:#fff!important;border:1px solid rgba(255,255,255,.24)!important;
+  box-shadow:0 0 14px rgba(91,65,255,.35),inset 0 1px rgba(255,255,255,.22)!important;
+}
+html[data-theme] main button:active{transform:scale(.975);filter:brightness(1.12)}
+html[data-theme] main button:disabled{opacity:.48;filter:saturate(.6)}
+html[data-theme] .rs-tile,html[data-theme] .rs-tab,html[data-theme] .rs-mt,
+html[data-theme] .nv-seg,html[data-theme] .rs-panel,html[data-theme] .rs-seg{
+  background:#0D112D!important;color:var(--nx-white)!important;border-color:rgba(139,0,255,.4)!important;
+}
+html[data-theme] .rs-tile.on,html[data-theme] .rs-tab.on,html[data-theme] .rs-mt span.on,
+html[data-theme] .nv-seg span.on{background:var(--grad)!important;color:#fff!important;border-color:transparent!important}
+/* Progress cards share the same dark glass base with a distinct neon edge per step. */
+html[data-theme] .rs .rs-steps2 .rs-step{
+  background:linear-gradient(145deg,rgba(20,19,54,.98),rgba(7,10,30,.98)) padding-box,
+    linear-gradient(115deg,var(--c1,var(--nx-blue)),var(--c2,var(--nx-purple))) border-box!important;
+  border:2px solid transparent!important;border-radius:22px!important;color:#fff!important;
+}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-st{border-right-color:rgba(205,205,255,.2)!important}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-st b{color:#fff!important}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-st small{color:#D9D8F4!important}
+html[data-theme] .rs .rs-steps2 .rs-step .rs-badge{color:#C8C9E8!important}
+html[data-theme] .rs .rs-steps2 .rs-step.ok .rs-badge{color:var(--nx-green)!important;border-color:var(--nx-green)!important}
+/* Shared status accents. */
+html[data-theme] .rs-badge,html[data-theme] .vo-badge{color:var(--nx-green)!important}
+html[data-theme] .rs-bar{background:#20234A!important}
+html[data-theme] .rs-bar i{background:linear-gradient(90deg,var(--nx-blue),var(--nx-purple),var(--nx-pink))!important}
+html[data-theme] .rs-step.ok .rs-ck{box-shadow:0 0 18px rgba(255,122,0,.5)!important}
+/* Floating menu and API/history overlays. */
+html[data-theme] .nm-menu,html[data-theme] #keyModal .sheet,html[data-theme] #histModal,
+html[data-theme] .nv-box{background:#0A0D25!important;color:var(--nx-white)!important;border-color:rgba(139,0,255,.5)!important}
+html[data-theme] .nm-fab{background:linear-gradient(135deg,var(--nx-purple),var(--nx-pink),var(--nx-blue))!important;box-shadow:0 0 22px rgba(139,0,255,.55)!important}
+html[data-theme] #openKeysBtn,html[data-theme] #openHistoryBtn{background:var(--grad)!important;color:#fff!important}
+html[data-theme] .kico,html[data-theme] .hist-tx i,html[data-theme] .nv-ic{background:rgba(139,0,255,.16)!important;color:#D8B5FF!important}
+html[data-theme] .krow,html[data-theme] .hist-step{border-color:rgba(139,0,255,.24)!important}
+html[data-theme] .rs-back,html[data-theme] .nv-b{background:#111536!important;color:#D9C7FF!important;border-color:rgba(139,0,255,.45)!important}
+html[data-theme] .rs-dl,html[data-theme] a.rs-dl{background:linear-gradient(110deg,var(--nx-blue),var(--nx-purple),var(--nx-pink))!important;color:#fff!important}
+/* Keep the phone layout compact and readable; desktop remains fluid. */
+@media(max-width:767px){
+  html[data-theme] body{padding-left:10px!important;padding-right:10px!important}
+  html[data-theme] .rs .rs-steps2 .rs-step{padding:13px!important;gap:10px!important}
+  html[data-theme] .rs .rs-steps2 .rs-step .rs-st b{font-size:17px!important}
+  html[data-theme] .rs .rs-steps2 .rs-step .rs-badge{font-size:12px!important;padding:6px 10px!important}
+}
+@media(prefers-reduced-motion:reduce){html[data-theme] *,html[data-theme] *::before,html[data-theme] *::after{transition:none!important;animation:none!important}}
+
+/* Step 4 · ဇာတ်ကောင် ၈ မျိုး: ▶ Play test button at the end of every row */
+.rs-ctest{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;margin:6px 0 10px;padding:8px 20px;border:0;border-radius:999px;background:var(--grad);color:#fff;font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent}
+html[data-theme] .rs-ctest{background:linear-gradient(90deg,var(--nx-blue),var(--nx-purple),var(--nx-pink));color:#fff;border:0;border-radius:999px}
+.rs-ctest:disabled{opacity:.65}
+html[data-theme] .rs-ctest.on{background:#20234A;box-shadow:inset 0 0 0 1.5px var(--nx-pink)}
