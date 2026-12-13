@@ -1219,14 +1219,13 @@
             <div id="keyModalTranscribe"></div>
         </div>
     </div>
-    <script src="script.js?v=15"></script>
+    <script src="script.js?v=14"></script>
     <script src="ui.js?v=12"></script>
     <script src="nara.js?v=2"></script>
     <script src="tts-voice-picker.js?v=3"></script>
-    <script src="recap-studio.js?v=52"></script>
+    <script src="recap-studio.js?v=51"></script>
     <script src="history.js?v=12"></script>
     <script src="episode-maker.js?v=5"></script>
-    <script src="autosave.js?v=1"></script>
     <script src="storage.js?v=1"></script>
     <script>
     (function () {
@@ -1370,23 +1369,6 @@
         menu.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('button')) buzz(18); });
     })();
     </script>
-    <script>
-    // Refresh/update support: check the service worker on every visit and reload once
-    // when a newly deployed worker takes control. The worker itself does not cache files.
-    if ('serviceWorker' in navigator) {
-        let swReloading = false;
-        navigator.serviceWorker.addEventListener('controllerchange', function () {
-            if (swReloading) return;
-            swReloading = true;
-            window.location.reload();
-        });
-        window.addEventListener('load', async function () {
-            try {
-                const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
-                await reg.update();
-            } catch (err) { console.warn('Service worker update check failed:', err); }
-        });
-    }
-    </script>
+    <script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));}</script>
 </body>
 </html>
