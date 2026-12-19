@@ -1,1 +1,6 @@
-
+{
+  "appId": "com.recapstudio.app",
+  "appName": "Recap Studio",
+  "webDir": "www",
+  "server": { "androidScheme": "https" }
+}
