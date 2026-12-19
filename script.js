@@ -199,15 +199,76 @@ toggleKeyPanelBtn.addEventListener('click', () => {
 // =============================================================
 // B13: session-level key health, shared by every Gemini picker below.
 //  - 401/403 or a "key not valid" 400  -> key is blacklisted for this page session
-//  - 429                               -> key sits out for its Retry-After (default 60s)
+//  - 429                               -> key sits out for its Retry-After (default 60s). If it gets a 429 AGAIN once that rest is over,
+//                                         it sits out 12 minutes; a 429 after THAT marks it "out of quota for today" (until the daily quota
+//                                         resets at midnight Pacific time). Any successful response clears the count. (Session only.)
 // next()/advance() skip unhealthy keys. If EVERY key is unhealthy the filter is ignored so the
 // app never deadlocks. Detected by watching responses to Gemini requests (no call-site changes).
 const keyBlacklist = new Set();
 const keyCooldownUntil = new Map();
+const keyStrikes = new Map();         // key -> { n: number of 429 "rounds", t: time of the last one }
+const keyExhaustedUntil = new Map();  // key -> time until which the key counts as out of quota for today
+const KEY_REST_SHORT_MS = 60 * 1000, KEY_REST_LONG_MS = 12 * 60 * 1000, KEY_STRIKE_FORGET_MS = 30 * 60 * 1000;
+function keyExhaustedToday(key) {
+    const until = keyExhaustedUntil.get(key);
+    return !!(until && until > Date.now());
+}
 function isKeyHealthy(key) {
     if (keyBlacklist.has(key)) return false;
+    if (keyExhaustedToday(key)) return false;
     const until = keyCooldownUntil.get(key);
     return !(until && until > Date.now());
+}
+// Milliseconds until the daily quota resets (midnight, Pacific time).
+function msUntilPacificMidnight() {
+    try {
+        const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date());
+        const get = type => parseInt((parts.find(x => x.type === type) || {}).value, 10) || 0;
+        const secs = (get('hour') % 24) * 3600 + get('minute') * 60 + get('second');
+        return Math.max(60 * 1000, (86400 - secs) * 1000);
+    } catch (e) { return 6 * 3600 * 1000; }
+}
+// A 429 came back for this key.
+function noteKey429(key, retryAfterHeader) {
+    const now = Date.now(), restUntil = keyCooldownUntil.get(key) || 0;
+    // a request that was already on its way while the key started resting is not a new "round" — ignore it
+    if (restUntil > now) return;
+    let st = keyStrikes.get(key);
+    if (!st || now - st.t > KEY_STRIKE_FORGET_MS) st = { n: 0, t: now };
+    st.n++; st.t = now; keyStrikes.set(key, st);
+    if (st.n === 1) {
+        const ra = parseFloat(retryAfterHeader);
+        keyCooldownUntil.set(key, now + (isFinite(ra) && ra > 0 ? ra * 1000 : KEY_REST_SHORT_MS));
+    } else if (st.n === 2) {
+        keyCooldownUntil.set(key, now + KEY_REST_LONG_MS);
+        console.warn(`Gemini key …${key.slice(-4)} → 429 ထပ်ရပြန်လို့ ၁၂ မိနစ် နားထားပါသည်`);
+    } else {
+        const ms = msUntilPacificMidnight();
+        keyExhaustedUntil.set(key, now + ms);
+        keyCooldownUntil.set(key, now + ms);
+        console.warn(`Gemini key …${key.slice(-4)} → ဒီနေ့ quota ကုန်ပြီ အဖြစ် မှတ်ထားပါသည်`);
+    }
+}
+// true when every key is either invalid or out of quota for today (and at least one is out of quota)
+function geminiQuotaGone() {
+    const keys = getKeys();
+    return keys.length > 0 && keys.every(k => keyBlacklist.has(k) || keyExhaustedToday(k)) && keys.some(keyExhaustedToday);
+}
+// If every usable key is resting, wait (checking once a second so Stop still works) until the first one is back.
+async function waitForHealthyKey(isAborted, say) {
+    let told = false;
+    while (!isAborted()) {
+        const keys = getKeys();
+        if (!keys.length || keys.some(isKeyHealthy)) return;
+        const resting = keys.filter(k => !keyBlacklist.has(k) && !keyExhaustedToday(k));
+        if (!resting.length) return; // nothing will come back on its own (all invalid / out of quota)
+        if (!told) {
+            const secs = Math.max(1, Math.ceil((Math.min(...resting.map(k => keyCooldownUntil.get(k) || 0)) - Date.now()) / 1000));
+            say(`Key အားလုံး ခဏနားနေပါသည် — ~${secs} စက္ကန့် စောင့်ပြီး ဆက်လုပ်ပါမည်`);
+            told = true;
+        }
+        await sleep(1000);
+    }
 }
 function pickHealthyKeyIdx(keys, startIdx) {
     for (let d = 0; d < keys.length; d++) {
@@ -232,8 +293,9 @@ function pickHealthyKeyIdx(keys, startIdx) {
                         keyBlacklist.add(key);
                         console.warn(`Gemini key …${key.slice(-4)} → HTTP ${res.status}: ဒီ session အတွက် ဖယ်ထားပါသည်`);
                     } else if (res.status === 429) {
-                        const ra = parseFloat(res.headers.get('retry-after'));
-                        keyCooldownUntil.set(key, Date.now() + (isFinite(ra) && ra > 0 ? ra * 1000 : 60000));
+                        noteKey429(key, res.headers.get('retry-after'));
+                    } else if (res.ok) {
+                        keyStrikes.delete(key); // a good answer: forget earlier 429s for this key
                     } else if (res.status === 400) {
                         const body = await res.clone().text();
                         if (/API_KEY_INVALID|API key not valid/i.test(body)) keyBlacklist.add(key);
@@ -1613,7 +1675,8 @@ const TRANSLATE_CONTEXT_LINES = 5;
 let translateExtraRule = '';
 
 function buildTranslationPrompt(lines, targetLang, context) {
-    const numbered = lines.map((l, i) => `${i + 1}. ${l.replace(/\n/g, ' / ')}`).join('\n');
+    const startNum = Math.max(parseInt(context && context.startNumber, 10) || 1, 1); // Manual mode: Part 2 starts at the cue number after Part 1 (301, 601 ...) instead of 1
+    const numbered = lines.map((l, i) => `${i + startNum}. ${l.replace(/\n/g, ' / ')}`).join('\n');
     const isMyanmar = targetLang === 'Myanmar (Burmese)';
 
     const contextMemory = (isContextMemoryEnabled() ? getContextMemory() : '').trim();
@@ -1637,7 +1700,7 @@ function buildTranslationPrompt(lines, targetLang, context) {
     // Reading-speed budget: per-line maximum length (Burmese characters) derived from how long each cue stays on screen.
     const budgets = (isMyanmar && context && Array.isArray(context.budgets) && context.budgets.length === lines.length) ? context.budgets : null;
     const budgetBlock = budgets
-        ? `\nReading-speed budget — the MAXIMUM length of each translated line, counted in visible Burmese characters (a consonant with its vowel signs / tone marks counts as one; a space counts as one), in the same order as the numbered lines:\n${budgets.map((b, i) => `${i + 1}: ${b}`).join(', ')}\nA subtitle must be readable in the time it is on screen, so condense each line to fit its budget: drop filler particles, repeated pronouns and softeners, shorten polite endings, keep only the key meaning and tone. Never exceed a budget by more than about 10%. Do not drop names or important facts.\n`
+        ? `\nReading-speed budget — the MAXIMUM length of each translated line, counted in visible Burmese characters (a consonant with its vowel signs / tone marks counts as one; a space counts as one), in the same order as the numbered lines:\n${budgets.map((b, i) => `${i + startNum}: ${b}`).join(', ')}\nA subtitle must be readable in the time it is on screen, so condense each line to fit its budget: drop filler particles, repeated pronouns and softeners, shorten polite endings, keep only the key meaning and tone. Never exceed a budget by more than about 10%. Do not drop names or important facts.\n`
         : '';
 
     const myanmarRules = isMyanmar ? `
@@ -1839,6 +1902,12 @@ function extractJsonArray(raw) {
     throw new Error('JSON array parse failed');
 }
 
+const GEMINI_QUOTA_MSG = 'Gemini quota ကုန်နေပါတယ်၊ နောက်မှ ပြန်လုပ်ပါ (ဒါမှမဟုတ် Manual mode သုံးပါ)';
+function makeGeminiQuotaError() {
+    const e = new Error(GEMINI_QUOTA_MSG);
+    e.geminiQuotaGone = true;
+    return e;
+}
 async function translateChunkWithRetry(chunk, targetLang, maxRetries, timeoutSec, context) {
     const lines = chunk.map(s => s.textLines.join('\n'));
     let cred = nextTransCredential();
@@ -1846,6 +1915,13 @@ async function translateChunkWithRetry(chunk, targetLang, maxRetries, timeoutSec
 
     for (let attempt = 0; attempt < Math.max(maxRetries, 1); attempt++) {
         if (translationAborted) throw new Error('Stopped by user');
+
+        // every key out of quota for today -> stop (do not keep firing requests); keys that are only resting -> wait for one to come back
+        if (geminiQuotaGone()) throw makeGeminiQuotaError();
+        await waitForHealthyKey(() => translationAborted, msg => logTrans(msg, 'warn'));
+        if (translationAborted) throw new Error('Stopped by user');
+        if (geminiQuotaGone()) throw makeGeminiQuotaError();
+        if (!cred || !isKeyHealthy(cred.key)) cred = nextTransCredential();
 
         const controller = new AbortController();
         activeTransControllers.push(controller);
@@ -1922,6 +1998,8 @@ async function translateSrtWithWorkers(subs, chunkSize, targetLang, workerCount,
     const chunks = chunkArray(subs, chunkSize);
     const results = new Array(chunks.length);
     const failedIdx = new Set(); // chunk indices currently sitting on untranslated fallback text
+    let quotaStop = false;       // every Gemini key is out of quota for today: stop sending, keep the rest as original text
+    window.geminiQuotaStopped = false;
 
     renderWorkerGrid(workerCount);
     updateTransProgress(0, chunks.length);
@@ -1936,7 +2014,7 @@ async function translateSrtWithWorkers(subs, chunkSize, targetLang, workerCount,
 
         async function workerLoop(workerId) {
             while (true) {
-                if (translationAborted) return;
+                if (translationAborted || quotaStop) return;
                 const myPos = cursor++;
                 if (myPos >= indices.length) return;
                 const myChunkIdx = indices[myPos];
@@ -1965,7 +2043,11 @@ async function translateSrtWithWorkers(subs, chunkSize, targetLang, workerCount,
                     }
                     failedIdx.add(myChunkIdx);
                     setWorkerStatus(workerId, 'error', myChunkIdx + 1, chunks.length);
-                    logTrans(`Chunk ${myChunkIdx + 1} error: ${e.message} (မူရင်းစာသား ထားရစ်မည်)`, 'err');
+                    if (e && e.geminiQuotaGone) {
+                        if (!quotaStop) { quotaStop = true; window.geminiQuotaStopped = true; logTrans(`${GEMINI_QUOTA_MSG}`, 'err'); }
+                    } else {
+                        logTrans(`Chunk ${myChunkIdx + 1} error: ${e.message} (မူရင်းစာသား ထားရစ်မည်)`, 'err');
+                    }
                 }
 
                 doneInPass++;
@@ -1987,7 +2069,7 @@ async function translateSrtWithWorkers(subs, chunkSize, targetLang, workerCount,
     // only failed because of a one-off timeout still ends up translated, instead of
     // being left in the source language for good.
     const MAX_RECOVERY_PASSES = 2;
-    for (let pass = 1; pass <= MAX_RECOVERY_PASSES && failedIdx.size > 0 && !translationAborted; pass++) {
+    for (let pass = 1; pass <= MAX_RECOVERY_PASSES && failedIdx.size > 0 && !translationAborted && !quotaStop; pass++) {
         const retryList = Array.from(failedIdx);
         logTrans(`ဘာသာမပြန်ဘဲ ကျန်နေသော chunk ${retryList.length} ခုကို ထပ်မံ ပြန်ကြိုးစားနေသည် (အကြိမ် ${pass})...`, 'warn');
         const beforeCount = failedIdx.size;
@@ -1995,7 +2077,13 @@ async function translateSrtWithWorkers(subs, chunkSize, targetLang, workerCount,
         if (failedIdx.size === beforeCount) break; // this round recovered nothing — further rounds won't help, stop here
     }
 
-    if (!translationAborted) {
+    if (quotaStop) {
+        // chunks nobody got to are kept as original text too and flagged, so RETRY can pick them up later
+        chunks.forEach((chunk, ci) => {
+            if (results[ci] === undefined) { results[ci] = chunk.map(s => s.textLines.join('\n')); failedIdx.add(ci); }
+        });
+        if (!translationAborted) logTrans(`ဘာသာမပြန်ရသေးတဲ့ chunk ${failedIdx.size} ခုကို မူရင်းစာအတိုင်း ထားခဲ့ပါတယ် — နောက်မှ RETRY နှိပ်ပါ`, 'warn');
+    } else if (!translationAborted) {
         if (failedIdx.size > 0) {
             logTrans(`Chunk ${failedIdx.size} ခုသည် ထပ်ခါထပ်ခါ ကြိုးစားပြီးလည်း ဘာသာပြန်မရခဲ့ပါ — မူရင်းစာသားဖြင့်သာ ထားရစ်ပါမည်`, 'err');
         } else {
@@ -2414,7 +2502,7 @@ async function handleTranslateSrt() {
         if (!srtOutputFilenameInput.value.trim()) {
             srtOutputFilenameInput.value = lastSrtSourceFileName ? `${lastSrtSourceFileName}_${targetLang}` : `translated_${targetLang}_${Date.now()}`;
         }
-        if (!translationAborted && isProofreadEnabled()) {
+        if (!translationAborted && !window.geminiQuotaStopped && isProofreadEnabled()) {
             logTrans('Proofreading pass စတင်ပါပြီ...');
             await proofreadTranslatedSubs(translatedSubs, targetLang, timeoutSec);
             const proofed = rebuildSrt(translatedSubs, { preserveIndex: true });
@@ -2428,6 +2516,8 @@ async function handleTranslateSrt() {
         }
         if (translationAborted) {
             logTrans('တစ်စိတ်တစ်ပိုင်းသာ ပြီးပါသည် (ရပ်တန့်ထားသည်) — မပြန်ရသေးသော cue များကို RETRY နှိပ်ပါ။', 'warn');
+        } else if (window.geminiQuotaStopped) {
+            logTrans('တစ်စိတ်တစ်ပိုင်းသာ ပြီးပါသည် (Gemini quota ကုန်နေသည်) — မပြန်ရသေးသော cue များကို နောက်မှ RETRY နှိပ်ပါ။', 'warn');
         } else {
             outputDoneBadge.classList.remove('hidden');
             logTrans('ဘာသာပြန်ခြင်း အားလုံးပြီးဆုံးပါပြီ ✓', 'ok');
@@ -2518,6 +2608,7 @@ function buildTransManualPrompt(retell) {
     const [a, b] = transPartRange(subs.length), part = subs.slice(a, b);
     const lang = targetLangSelect.value, lines = part.map(s => s.textLines.join('\n'));
     const ctx = {
+        startNumber: a + 1,
         before: subs.slice(Math.max(0, a - TRANSLATE_CONTEXT_LINES), a).map(s => s.textLines.join('\n')),
         after: subs.slice(b, b + TRANSLATE_CONTEXT_LINES).map(s => s.textLines.join('\n'))
     };
@@ -2525,6 +2616,9 @@ function buildTransManualPrompt(retell) {
     if (cps) ctx.budgets = computeReadingBudgets(part, cps);
     let prompt = buildTranslationPrompt(lines, lang, ctx);
     if (retell) prompt = `MODE: RETELL — this is a movie-recap narration, not a literal subtitle translation. Retell each numbered line in ${lang} as an engaging third-person recap narrator would say it: say who does what, keep the story flowing naturally from one line to the next, and use storyteller wording instead of word-for-word subtitles. Keep exactly one output string per input line, in the same order and count (never merge, split or skip lines), keep each line about as long to speak as its source line so it fits the timing, and do not invent plot facts. Never lose the meaning of the source line. Write natural, smooth spoken ${lang} that is easy for a text-to-speech voice to read aloud (no brackets, symbols, emoji or hard-to-pronounce abbreviations). Everything else below (names, JSON-only output, formatting) still applies, and where it says "subtitle style" this retell style takes priority.\n\n` + prompt;
+    // Manual mode only: ask for [{"id":N,"text":"..."}] so Import JSON can match every translation to its cue by number,
+    // even when the other AI skips, merges or adds a line (a plain array can only be matched by counting lines).
+    prompt += `\n\nMANUAL MODE OUTPUT FORMAT (this replaces the "Output ONLY a JSON array of strings" rule above): return ONLY a JSON array of objects, exactly one object per numbered line, like [{"id":${a + 1},"text":"..."},{"id":${a + 2},"text":"..."}]. "id" is the number printed in front of the line under "Subtitle lines to translate" (${a + 1} to ${b} — use exactly these numbers, never restart at 1) and "text" is the translation of that one line only. Never merge, split or skip lines, never add extra objects, never put the surrounding context lines in the output, and add no markdown or commentary.`;
     return prompt;
 }
 
@@ -2564,6 +2658,21 @@ async function copyTransManualText(text) {
     });
 });
 
+// Last resort for "almost JSON" that JSON.parse rejects (very common with Burmese dialogue): a trailing comma, a plain " inside a
+// subtitle that was not escaped, ' quotes instead of ", unquoted keys, or an answer that was cut off before the closing ].
+// Instead of failing the whole paste it pulls every complete {id, text} pair out one by one (missing ids are reported by Import).
+function transSalvageObjects(t) {
+  const s = String(t).replace(/[\u201c\u201d]/g, '"');
+  const re = /\{\s*["']?id["']?\s*:\s*["']?(\d+)["']?\s*,\s*["']?(?:text|translation|translatedText|t|output)["']?\s*:\s*(["'])([\s\S]*?)\2\s*,?\s*\}/g;
+  const unesc = x => {
+    x = x.replace(/[ \t]*[\r\n]+[ \t]*/g, ' ');
+    try { return JSON.parse('"' + x.replace(/\\"|"/g, '\\"') + '"'); } catch (e) { return x.replace(/\\n/g, '\n').replace(/\\"/g, '"'); }
+  };
+  const out = []; let m;
+  while ((m = re.exec(s)) !== null) out.push({ id: +m[1], text: unesc(m[3]) });
+  return out.length ? out : null;
+}
+
 // Accepts a JSON array of strings (what the prompt asks for), an object holding such an array, an array of
 // {id,text}-style objects, or a plain numbered list — whatever the other AI happened to return.
 function transParseImported(raw) {
@@ -2580,14 +2689,18 @@ function transParseImported(raw) {
   let arr = read(t);
   if (!arr) { t = t.replace(/[\u201c\u201d]/g, '"'); arr = read(t); }
   if (!arr) { try { arr = extractJsonArray(t); } catch (e) { /* try numbered lines */ } }
+  if (!arr) arr = transSalvageObjects(t); // almost-JSON: trailing comma, un-escaped " inside a subtitle, ' quotes, or output cut off before the closing ]
   if (!arr) { const nl = t.split(/\r?\n/).map(x => x.match(/^\s*(\d+)\s*[.)\]:-]\s*(.+)$/)).filter(Boolean); if (nl.length) arr = nl.map(m => m[2].trim().replace(/^"|",?$/g, '')); }
   if (!arr) throw new Error('JSON ဖတ်မရပါ — [ ] ထဲက စာတန်းတွေပါတဲ့ JSON array ကို paste လုပ်ပါ');
   const pick = x => typeof x === 'string' ? x : x && typeof x === 'object' ? String(x.text ?? x.translation ?? x.translatedText ?? x.t ?? x.output ?? '') : String(x ?? '');
+  let ids = null; // the cue numbers the objects carried (parallel to the returned list) — lets Import match by number
   if (arr.length && arr.every(x => x && typeof x === 'object')) { // objects carrying their own number -> order by it
     const idk = ['id', 'n', 'no', 'num', 'index'].find(k => arr.every(x => Number.isFinite(+x[k])));
-    if (idk) arr = arr.slice().sort((x, y) => x[idk] - y[idk]);
+    if (idk) { arr = arr.slice().sort((x, y) => x[idk] - y[idk]); ids = arr.map(x => +x[idk]); }
   }
-  return arr.map(x => pick(x).replace(/\\+n/g, '\n')); // a "\n" that arrived double-escaped (\\n) is a line break, not text
+  const out = arr.map(x => pick(x).replace(/\\+n/g, '\n')); // a "\n" that arrived double-escaped (\\n) is a line break, not text
+  if (ids) out.ids = ids;
+  return out;
 }
 
 function importTransManual() {
@@ -2597,8 +2710,20 @@ function importTransManual() {
     const items = transParseImported(transManualPaste.value);
     const [a, b] = transPartRange(fresh.length), need = b - a;
     let from = a, count = need;
-    if (items.length === fresh.length && fresh.length !== need) { from = 0; count = fresh.length; } // whole file pasted while a Part is selected
-    else if (items.length !== need) throw new Error(`စာကြောင်းရေ မကိုက်ပါ — ပါလာတာ ${items.length} ကြောင်း၊ လိုတာ ${need} ကြောင်း (Part ရွေးထားတာ မှန်လား စစ်ပါ)`);
+    // {id,text} answers: match every translation to its cue by the number it carries (id 1..need = position inside this Part)
+    let byId = null;
+    if (items.ids && !(items.length === fresh.length && fresh.length !== need)) {
+        // ids are the real cue numbers printed in the prompt (a+1 .. b); an answer to an older prompt carries 1..need (position inside the Part)
+        const inGlobal = items.ids.filter(id => Number.isInteger(id) && id >= a + 1 && id <= b).length;
+        const inLocal = items.ids.filter(id => Number.isInteger(id) && id >= 1 && id <= need).length;
+        const off = (a > 0 && inGlobal >= inLocal) ? a : 0;
+        const m = new Map();
+        items.forEach((txt, i) => { const id = items.ids[i] - off; if (Number.isInteger(id) && id >= 1 && id <= need && !m.has(id)) m.set(id, txt); });
+        if (m.size) byId = m;
+    }
+    if (byId) { /* matched by id below — a missing / extra line no longer blocks the import */ }
+    else if (items.length === fresh.length && fresh.length !== need) { from = 0; count = fresh.length; } // whole file pasted while a Part is selected
+    else if (items.length !== need) throw new Error(`စာကြောင်းရေ မကိုက်ပါ — ပါလာတာ ${items.length} ကြောင်း၊ လိုတာ ${need} ကြောင်း (Part ရွေးထားတာ မှန်လား စစ်ပါ) — Translate / Retell prompt ကို ပြန် copy လုပ်ပြီး ထပ်တောင်းပါ၊ အဖြေက [{"id":1,"text":"..."}]ပုံစံနဲ့ ပါလာရင် စာကြောင်းရေ မကိုက်ရင်တောင် id အတိုင်း ထည့်ပေးမယ်`);
 
     // Work on the same cue list Auto mode uses. If it is not this SRT's list yet, start a fresh one in which
     // every cue still shows its original text and counts as "untranslated" until its Part is imported.
@@ -2611,10 +2736,17 @@ function importTransManual() {
 
     const targetLang = targetLangSelect.value;
     let empty = 0;
-    items.slice(0, count).forEach((txt, i) => {
+    const missingIds = [], jobs = []; // jobs: [index in lastTranslatedSubs, translated text]
+    if (byId) {
+        for (let id = 1; id <= need; id++) { if (byId.has(id)) jobs.push([a + id - 1, byId.get(id)]); else missingIds.push(a + id); }
+        count = jobs.length;
+    } else {
+        items.slice(0, count).forEach((txt, i) => jobs.push([from + i, txt]));
+    }
+    jobs.forEach(([idx, txt]) => {
         const clean = String(txt).trim();
         if (!clean) { empty++; return; } // an empty answer keeps the cue as it was (still untranslated)
-        const sub = lastTranslatedSubs[from + i];
+        const sub = lastTranslatedSubs[idx];
         sub.translatedText = applyGlossary(clean);
         sub.translationFailed = false;
     });
@@ -2633,6 +2765,11 @@ function importTransManual() {
     transManualPaste.value = '';
     transImportBtn.disabled = true;
     transManualLog(`✓ Import ပြီး — ${count} ကြောင်း${empty ? ` (ဗလာ ${empty} ကြောင်း ပါတယ် — မူရင်းအတိုင်း ထားခဲ့သည်)` : ''}`, 'ok');
+    if (byId) {
+        const extra = items.length - byId.size; // duplicate / out-of-range ids
+        if (missingIds.length) transManualLog(`⚠ id နဲ့ကိုက်တဲ့ အဖြေ မပါတဲ့ cue ${missingIds.length} ခု (#${missingIds.slice(0, 30).join(', #')}${missingIds.length > 30 ? ' …' : ''}) — မူရင်းအတိုင်း ထားခဲ့သည်၊ ဒီ cue တွေကိုပဲ ပြန်တောင်းပါ`, 'warn');
+        if (extra > 0) transManualLog(`⚠ ပိုလာတဲ့ / id ထပ်နေတဲ့ အဖြေ ${extra} ခု ကို ကျော်ခဲ့သည်`, 'warn');
+    }
 
     if (left === 0) {
         outputDoneBadge.classList.remove('hidden');
@@ -2880,6 +3017,72 @@ if (transcribeMaxCharsInput) {
     const saved = parseInt(safeLsGet(LS_CUE_MAX_CHARS), 10);
     if (saved >= 8 && saved <= 30) transcribeMaxCharsInput.value = saved;
     transcribeMaxCharsInput.addEventListener('change', () => { applyCueMaxChars(); safeLsSet(LS_CUE_MAX_CHARS, String(PHRASE_OPTS.cjk.maxChars)); });
+}
+// ---- Subtitle start delay ----
+// Provider timestamps (Whisper / Gemini / Gladia / AssemblyAI) usually put a cue a little BEFORE the voice really starts,
+// so a subtitle shows up early. Every cue made by assemblePhraseSubs() and by the Gemini transcribe path is moved later
+// by this many milliseconds (the same value is used by Media -> SRT, AI Recap Step 2 and Subtitles mode; saved on this phone).
+// 0 = no shift, a negative number = earlier. It is applied once, when the cues are first made, so pressing WAVEFORM FIX
+// or RETRY MISSING never shifts the old cues again.
+const LS_CUE_DELAY_MS = 'neoyangon_cue_delay_ms';
+const CUE_DELAY_DEFAULT_MS = 250;
+function getCueDelaySec() {
+    let v = parseInt(safeLsGet(LS_CUE_DELAY_MS), 10);
+    if (!isFinite(v)) v = CUE_DELAY_DEFAULT_MS;
+    return Math.min(3000, Math.max(-3000, v)) / 1000;
+}
+// {timeLine,textLines} subs -> every cue moved by the delay (end never goes past maxEndSec when it is given)
+function shiftSubsByDelay(subs, maxEndSec) {
+    const d = getCueDelaySec();
+    if (!d || !subs) return subs;
+    subs.forEach(s => {
+        const p = String(s.timeLine || '').split('-->').map(x => x.trim());
+        const a = p.length === 2 ? parseSrtTimestampToMs(p[0]) : null;
+        const b = p.length === 2 ? parseSrtTimestampToMs(p[1]) : null;
+        if (a === null || b === null) return;
+        const st = Math.max(0, a / 1000 + d);
+        let en = b / 1000 + d;
+        if (maxEndSec && isFinite(maxEndSec) && maxEndSec > 0) en = Math.min(en, maxEndSec);
+        if (en <= st) return;
+        s.timeLine = `${formatSrtTimestamp(st)} --> ${formatSrtTimestamp(en)}`;
+    });
+    return subs;
+}
+// Media -> SRT tab: a small box next to "Max chars / cue" to change the delay (created here, so index.html stays as it is)
+if (transcribeMaxCharsInput) {
+    const host = transcribeMaxCharsInput.closest('label') || transcribeMaxCharsInput.parentElement;
+    if (host && host.parentNode && !document.getElementById('transcribeCueDelay')) {
+        const wrap = document.createElement(host.tagName === 'LABEL' ? 'label' : 'div');
+        wrap.className = host.className;
+        // same look as the "Max chars / cue" caption above it (a <label> sitting just before the input)
+        const capSrc = transcribeMaxCharsInput.previousElementSibling;
+        const cap = document.createElement(host.tagName === 'LABEL' ? 'span' : 'label');
+        cap.className = capSrc && capSrc.tagName === 'LABEL' ? capSrc.className : '';
+        cap.textContent = 'စာတန်း နောက်ရွှေ့ချိန် (ms — စောနေရင် တိုးပါ၊ နောက်ကျနေရင် လျှော့ပါ) ';
+        cap.htmlFor = 'transcribeCueDelay';
+        wrap.appendChild(cap);
+        const inp = document.createElement('input');
+        inp.id = 'transcribeCueDelay';
+        inp.type = 'text';
+        inp.inputMode = 'numeric';
+        inp.maxLength = 5;
+        inp.autocomplete = 'off';
+        inp.placeholder = String(CUE_DELAY_DEFAULT_MS);
+        inp.className = transcribeMaxCharsInput.className;
+        inp.value = String(Math.round(getCueDelaySec() * 1000));
+        inp.addEventListener('input', () => {
+            const d = inp.value.replace(/[^\d-]/g, '').replace(/(?!^)-/g, '').slice(0, 5);
+            if (d !== inp.value) inp.value = d;
+        });
+        inp.addEventListener('change', () => {
+            const raw = parseInt(inp.value, 10);
+            const n = isFinite(raw) ? Math.min(3000, Math.max(-3000, raw)) : CUE_DELAY_DEFAULT_MS;
+            inp.value = String(n);
+            safeLsSet(LS_CUE_DELAY_MS, String(n));
+        });
+        wrap.appendChild(inp);
+        host.parentNode.insertBefore(wrap, host.nextSibling);
+    }
 }
 const transcribeWaveformSyncToggle = document.getElementById('transcribeWaveformSyncToggle');
 const clearTranscribeBtn = document.getElementById('clearTranscribeBtn');
@@ -3381,6 +3584,28 @@ function emptyUnits() { return { words: [], segs: [] }; }
 // One chunk's provider result → units on the FULL media timeline. `offsetSec` is where the sent
 // audio started (chunk start minus padding); `core` is the chunk's own [start,end) range — words /
 // segments whose centre lies outside it belong to the neighbouring chunk and are dropped.
+// Whisper-style providers invent "credit / outro" lines over music, effects and silence (they come from the subtitle
+// files the model was trained on). These are never dialogue: 字幕志愿者 杨栋梁, "Thanks for watching", Amara.org ...
+// Text is compared with spaces and punctuation removed. Phrases that could also be real speech ("thanks for
+// watching" and the like) only count when they are the WHOLE cue.
+const KNOWN_HALLU_RES = [
+    /字幕志愿者|字幕志願者/,
+    /中文字幕由|字幕由.{0,20}(提供|制作|製作)/,
+    /amaraorg/i,
+    /请不吝点赞|請不吝點贊|請不吝點讚|点赞订阅|點贊訂閱|點讚訂閱|订阅转发|訂閱轉發/,
+    /明镜与点点栏目|明鏡與點點欄目|明镜需要您的支持|明鏡需要您的支持/,
+    /优优独播剧场|優優獨播劇場|yoyotelevisionseries/i,
+    /^(谢谢|感谢|感謝|謝謝)(大家)?(观看|收看|觀看)$/,
+    /^(thanksforwatching|thankyouforwatching|pleasesubscribe|likeandsubscribe|subtitlesbytheamaraorgcommunity)$/i,
+    /^(ご視聴ありがとうございました|チャンネル登録(お願いします)?)$/,
+    /^(시청해주셔서감사합니다|구독과좋아요)$/
+];
+function isKnownHallucinationText(text) {
+    let t = '';
+    try { t = String(text || '').replace(/[\s\p{P}\p{S}]+/gu, ''); } catch (e) { t = String(text || '').replace(/\s+/g, ''); }
+    return !!t && KNOWN_HALLU_RES.some(re => re.test(t));
+}
+
 function providerResultToUnits(result, offsetSec, core) {
     const keep = (s, e) => { const m = (s + e) / 2; return m >= core.start && m < core.end; };
 
@@ -3395,8 +3620,10 @@ function providerResultToUnits(result, offsetSec, core) {
         }).filter(Boolean);
     }
     rawSegs = rawSegs.filter(s => (s.text || '').trim());
+    const halluRanges = rawSegs.filter(s => isKnownHallucinationText(s.text)).map(s => [s.start, s.end]);
+    if (halluRanges.length) rawSegs = rawSegs.filter(s => !isKnownHallucinationText(s.text));
 
-    const rawWords = result.words || [];
+    const rawWords = (result.words || []).filter(w => !halluRanges.some(([a, b]) => ((w.start + w.end) / 2) >= a && ((w.start + w.end) / 2) < b));
     // Providers sometimes return a word list that skips whole stretches (Whisper alignment drop-outs).
     // Any segment whose words cover under half of its text is rebuilt from the segment instead, and
     // the few stray words inside it are discarded so nothing is duplicated.
@@ -3481,6 +3708,8 @@ function assemblePhraseSubs(results, language, envelope, onLog) {
     segs.forEach(s => segmentToCues(s, mode).forEach(c => cues.push(c)));
     cues.sort((a, b) => a.start - b.start);
     cues = mergeTinyCues(cues, mode);
+    let halluDropped = 0;
+    cues = cues.filter(c => { if (isKnownHallucinationText(c.text)) { halluDropped++; return false; } return true; });
 
     // Cues over (almost) pure silence are Whisper hallucinations (music / noise → "imp", "col", …).
     // Real but quiet lines must survive, so only cues that ALSO look like garbage are dropped: no
@@ -3499,25 +3728,34 @@ function assemblePhraseSubs(results, language, envelope, onLog) {
     }
     cues = cues.filter(c => { if (mode === 'cjk' && isLoop(String(c.text || ''))) { noSpeech++; return false; } return true; });
     if (envelope && typeof envelope.silenceRatio === 'function') {
+        const droppedTexts = [];
         const kept = cues.filter((c, i) => {
             if (envelope.silenceRatio(c.start, c.end) < 0.9) return true;
+            // provider timestamps can sit a little off the voice: if speech is within 0.7 s of the cue, keep it
+            if (envelope.speechRatio(Math.max(0, c.start - 0.7), c.end + 0.7) >= 0.15) return true;
             const prevGap = i > 0 ? c.start - cues[i - 1].end : Infinity;
             const nextGap = i + 1 < cues.length ? cues[i + 1].start - c.end : Infinity;
-            if ((prevGap >= 4 && nextGap >= 4) || lenOfText(String(c.text || ''), mode) <= 6) { noSpeech++; return false; }
+            if ((prevGap >= 4 && nextGap >= 4) || lenOfText(String(c.text || ''), mode) <= 6) { noSpeech++; droppedTexts.push(`${formatTime(c.start)} ${String(c.text || '').slice(0, 12)}`); return false; }
             return true;
         });
         cues = kept;
+        if (onLog && droppedTexts.length) onLog(`ဖယ်လိုက်တဲ့ cue: ${droppedTexts.slice(0, 10).join(' | ')}${droppedTexts.length > 10 ? ' …' : ''}`, 'warn');
     }
 
     const subs = [];
+    const cueDelay = getCueDelaySec(); // cues made from provider timestamps are moved later by this (see getCueDelaySec)
+    const cueCap = envelope && envelope.duration > 0 ? envelope.duration : Infinity;
     cues.forEach(c => {
         const text = finalizeCueText(c.text, mode, simplify);
         if (!text || c.end <= c.start) return;
-        subs.push({ timeLine: `${formatSrtTimestamp(c.start)} --> ${formatSrtTimestamp(c.end)}`, textLines: [text] });
+        const cs = Math.max(0, c.start + cueDelay), ce = Math.min(cueCap, c.end + cueDelay);
+        if (ce <= cs) return;
+        subs.push({ timeLine: `${formatSrtTimestamp(cs)} --> ${formatSrtTimestamp(ce)}`, textLines: [text] });
     });
     if (onLog) {
         onLog(`Phrase cue: word ${words.length} လုံး + segment ${segs.length} ခု → cue ${subs.length} ခု (${mode === 'cjk' ? 'CJK' : 'Latin'} mode${simplify ? ', Simplified ပြောင်းပြီး' : ''})`, 'ok');
         if (noSpeech > 0) onLog(`အသံမရှိတဲ့ နေရာက cue ${noSpeech} ခု (hallucination) ကို ဖယ်လိုက်သည်`, 'warn');
+        if (halluDropped > 0) onLog(`AI က ဖန်တီးတတ်တဲ့ အမှားစာ (字幕志愿者 စသည်) cue ${halluDropped} ခု ဖယ်လိုက်သည်`, 'warn');
     }
     return subs;
 }
@@ -3902,6 +4140,7 @@ async function transcribeMediaWithWorkers(audioBuffer, chunkSizeSec, workerCount
             try {
                 const sliceBuf = sliceAudioBuffer(audioBuffer, padStart, padEnd);
                 const resampled = await resampleTo16kMono(sliceBuf);
+                try { boostSpeechForTranscribe(resampled.getChannelData(0), 6); } catch (e) { /* send the chunk untouched */ }
                 chunkFile = new File([audioBufferToWavBlob(resampled)], `chunk_${myIdx + 1}.wav`, { type: 'audio/wav' });
             } catch (e) {
                 onLog(`Chunk ${myIdx + 1} audio encode မအောင်မြင်ပါ: ${e.message}`, 'err');
@@ -4159,7 +4398,7 @@ function analyzeTranscribeCompleteness(subs, env, retriedEmpty) {
         if (t) cues.push({ idx, start: t.start, end: t.end, text: s.textLines.join(' ') });
     });
     const mode = detectCueMode(cues.map(c => c.text).join(''));
-    const isBad = (c) => isLoopText(c.text) || (mode === 'cjk' && !CJK_ANY_RE.test(c.text));
+    const isBad = (c) => isLoopText(c.text) || isKnownHallucinationText(c.text) || (mode === 'cjk' && !CJK_ANY_RE.test(c.text));
     const good = cues.filter(c => !isBad(c));
     const bad = cues.filter(isBad);
     const silent = findSilentCues(good.slice().sort((a, b) => a.start - b.start), env);
@@ -4256,6 +4495,32 @@ function normalizeSpeechForRetry(data, maxGain) {
     }
     return gain;
 }
+// First-pass speech clean-up (music / effects loud over dialogue make Whisper-style providers skip the speech).
+// Cuts rumble below ~120 Hz and hiss above ~4.5 kHz (speech lives in between) and then lifts the speech level
+// with normalizeSpeechForRetry. Works in place on 16 kHz mono samples. It cannot split speech from music, but it
+// makes the voice stand out more. Switch off with localStorage 'neoyangon_transcribe_boost' = '0'.
+function biquadInPlace(data, type, freq, q, sr) {
+    const w0 = 2 * Math.PI * freq / sr, cosw = Math.cos(w0), alpha = Math.sin(w0) / (2 * q);
+    let b0, b1, b2;
+    if (type === 'hp') { b0 = (1 + cosw) / 2; b1 = -(1 + cosw); b2 = (1 + cosw) / 2; }
+    else { b0 = (1 - cosw) / 2; b1 = 1 - cosw; b2 = (1 - cosw) / 2; }
+    const a0 = 1 + alpha, a1 = -2 * cosw, a2 = 1 - alpha;
+    const nb0 = b0 / a0, nb1 = b1 / a0, nb2 = b2 / a0, na1 = a1 / a0, na2 = a2 / a0;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < data.length; i++) {
+        const x0 = data[i];
+        const y0 = nb0 * x0 + nb1 * x1 + nb2 * x2 - na1 * y1 - na2 * y2;
+        x2 = x1; x1 = x0; y2 = y1; y1 = y0;
+        data[i] = y0;
+    }
+}
+function isSpeechBoostOn() { return safeLsGet('neoyangon_transcribe_boost') !== '0'; }
+function boostSpeechForTranscribe(data, maxGain) {
+    if (!isSpeechBoostOn()) return normalizeSpeechForRetry(data, maxGain);
+    biquadInPlace(data, 'hp', 120, 0.707, 16000);
+    biquadInPlace(data, 'lp', 4500, 0.707, 16000);
+    return normalizeSpeechForRetry(data, maxGain);
+}
 // ---- B17 PURE END ----
 
 function renderCompletenessReport(res, ctx) {
@@ -4324,7 +4589,7 @@ async function transcribeRangeToUnits(audioBuffer, a, b, lang, maxRetries, timeo
     const padEnd = Math.min(audioBuffer.duration, b + CHUNK_PAD_SEC);
     const sliceBuf = sliceAudioBuffer(audioBuffer, padStart, padEnd);
     const resampled = await resampleTo16kMono(sliceBuf);
-    normalizeSpeechForRetry(resampled.getChannelData(0), maxGain || 12);
+    boostSpeechForTranscribe(resampled.getChannelData(0), maxGain || 12);
     const file = new File([audioBufferToWavBlob(resampled)], `retry_${Math.round(a)}.wav`, { type: 'audio/wav' });
     const result = await transcribeChunkWithRotation(file, lang, maxRetries, timeoutSec, onLog);
     return providerResultToUnits(result, padStart, { start: a, end: b });
@@ -5678,6 +5943,7 @@ async function geminiTranscribeWithWorkers(audioBuffer, chunkSizeSec, workerCoun
 
     const mergedSubs = [];
     results.forEach(r => { if (r) mergedSubs.push(...r); });
+    shiftSubsByDelay(mergedSubs, audioBuffer.duration); // same start delay as the phrase-cue path
     validateMergedSubs(mergedSubs, audioBuffer.duration, onLog);
 
     let finalSubs = mergedSubs;
