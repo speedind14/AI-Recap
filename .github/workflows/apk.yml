@@ -1,12 +1,24 @@
 name: Build APK
 on:
   push:
+    paths: ['**.zip', '.github/workflows/apk.yml']
   workflow_dispatch:
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - name: Find project
+        run: |
+          mkdir -p unpacked
+          for z in *.zip; do [ -f "$z" ] && unzip -o -q "$z" -d "unpacked/${z%.zip}" || true; done
+          icon=src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          f=$(find . -path "*/$icon" | head -n 1)
+          if [ -z "$f" ]; then
+            echo "::error title=Icon ပါတဲ့ zip မတွေ့ပါ::Repo ထဲက ဖိုင်များ: $(ls | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "DIR=${f%/$icon}" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -14,12 +26,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Unzip and build
+      - name: Build
         run: |
-          unzip -q turbo-test-v2.6-icon.zip
-          cd turbo-test
-          gradle assembleDebug --no-daemon
+          set -o pipefail
+          if ! gradle -p "$DIR" assembleDebug --no-daemon --stacktrace 2>&1 | tee log.txt; then
+            msg=$(grep -E -A4 "error:|What went wrong|Could not" log.txt | head -30 | sed 's/%/%25/g')
+            echo "::error title=Build error::${msg//$'\n'/%0A}"
+            exit 1
+          fi
+          cp "$DIR"/build/outputs/apk/debug/*.apk .
       - uses: actions/upload-artifact@v4
         with:
-          name: AI-Recap-Turbo-v2.6
-          path: turbo-test/build/outputs/apk/debug/*.apk
+          name: turbo-test-apk
+          path: '*.apk'
+          if-no-files-found: error
